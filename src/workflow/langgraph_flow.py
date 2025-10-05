@@ -1,16 +1,16 @@
-# workflow/langgraph_flow.py
+# src/workflow/langgraph_flow.py
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, Callable, TypedDict
 
 import json
 import os
-
-from pathlib import Path 
+import re
+from pathlib import Path
 
 from config.settings import SETTINGS
 from integrations.openai_client import get_client
 
-# Reuse your existing agents
+# Agents
 from agents.input_parsing_agent import InputParsingAgent
 from agents.intent_detection_agent import IntentDetectionAgent
 from agents.draft_writer_agent import DraftWriterAgent
@@ -18,6 +18,7 @@ from agents.tone_stylist_agent import ToneStylistAgent
 from agents.review_validator_agent import ReviewValidatorAgent
 from agents.personalization_agent import PersonalizationAgent
 from agents.routing_memory_agent import RoutingMemoryAgent
+
 
 class PipelineInputs(TypedDict, total=False):
     prompt: str
@@ -32,6 +33,7 @@ class PipelineInputs(TypedDict, total=False):
     personalization_depth: str
     expected_tone_for_review: str
 
+
 class PipelineOutputs(TypedDict, total=False):
     parsed: Dict[str, Any]
     intent: Dict[str, Any]
@@ -43,6 +45,62 @@ class PipelineOutputs(TypedDict, total=False):
     routing: Dict[str, Any]
     errors: List[str]
 
+
+# -----------------------------
+# Deterministic name resolution
+# -----------------------------
+def _name_from_email(addr: str) -> Dict[str, str]:
+    # jane.doe@example.com -> {"first":"Jane","last":"Doe","display":"Jane Doe"}
+    local = addr.split("@", 1)[0]
+    parts = re.split(r"[._\-+]+", local)
+    parts = [p for p in parts if p]
+    if not parts:
+        return {"first": addr, "last": "", "display": addr}
+    first = parts[0].title()
+    last = parts[1].title() if len(parts) > 1 else ""
+    display = f"{first} {last}".strip()
+    return {"first": first, "last": last, "display": display}
+
+
+def _resolve_recipient(inputs: Dict[str, Any], parsed: Dict[str, Any]) -> Dict[str, str]:
+    # priority: parsed.fields.recipient -> inputs["recipient"]
+    r = (parsed or {}).get("fields", {}).get("recipient") or inputs.get("recipient")
+    if not r:
+        return {"email": "", "first": "", "last": "", "display": ""}
+    if "@" in r and not any(c.isspace() for c in r):
+        nm = _name_from_email(r)
+        return {"email": r, **nm}
+    # free-text name (e.g., "Jake Madden")
+    words = [w for w in re.split(r"\s+", r) if w]
+    first = words[0].title() if words else r
+    last = words[1].title() if len(words) > 1 else ""
+    return {"email": "", "first": first, "last": last, "display": f"{first} {last}".strip()}
+
+
+def _resolve_sender(profile: Dict[str, Any]) -> str:
+    return (profile or {}).get("sender_name") or SETTINGS.DEFAULT_SENDER_NAME
+
+
+# ------------------------------------------
+# Anti-template / placeholder text sanitizer
+# ------------------------------------------
+_PLACEHOLDER_RE = re.compile(r"\[\s*(?:your\s+name|name)\s*\]", re.I)
+
+def _fix_placeholders(text: str, sender: str) -> str:
+    if not text:
+        return text
+    t = _PLACEHOLDER_RE.sub(sender, text)
+    # remove a few common boilerplate openings
+    for phrase in SETTINGS.BANNED_TEMPLATE_PHRASES:
+        t = re.sub(rf"^{re.escape(phrase)}[:,]?\s*", "", t, flags=re.I)
+    # collapse triple-newlines introduced by removals
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t
+
+
+# -----------------
+# Runtime file prep
+# -----------------
 def _ensure_dirs() -> Path:
     """
     Ensure a writable base dir exists and seed profile/tone files if missing.
@@ -80,6 +138,10 @@ def _ensure_dirs() -> Path:
 
     return base
 
+
+# -------------
+# Main pipeline
+# -------------
 def run_pipeline(
     inp: PipelineInputs,
     on_status: Callable[[str], None] = lambda _: None,
@@ -95,59 +157,69 @@ def run_pipeline(
 
     # ---- Step 1: Parse + Detect
     on_status("🔎 Parsing prompt and detecting intent…"); on_log("Parsing prompt…")
-    parser = InputParsingAgent(model=SETTINGS.PARSER_MODEL) ; parser.client = client
+    parser = InputParsingAgent(model=SETTINGS.PARSER_MODEL); parser.client = client
     parsed = parser.parse(inp["prompt"])
     if not parsed.get("valid"):
         return {"parsed": parsed, "errors": parsed.get("errors", ["Parsing invalid."])}
 
     on_log("Classifying intent…")
-    classifier = IntentDetectionAgent(model=SETTINGS.INTENT_MODEL) ; classifier.client = client
+    classifier = IntentDetectionAgent(model=SETTINGS.INTENT_MODEL); classifier.client = client
     intent = classifier.classify(inp["prompt"], context=parsed.get("fields", {}))
     on_progress(15)
 
+    # ---- Resolve names/signoff once and reuse everywhere
+    recipient_res = _resolve_recipient(inp, parsed)
+    sender_name = _resolve_sender(inp.get("profile", {}))
+    signoff = (inp.get("profile", {}) or {}).get("pref_signoff") or SETTINGS.DEFAULT_SIGNOFF
+    on_log(f"Recipient resolved: {recipient_res.get('display') or recipient_res.get('email') or 'unknown'}")
+    on_log(f"Sender resolved: {sender_name}")
+
     # ---- Step 2: Draft
     on_status("✍️ Generating initial draft…"); on_log("Writing draft…")
-    writer = DraftWriterAgent(model=SETTINGS.DRAFT_MODEL) ; writer.client = client
+    writer = DraftWriterAgent(model=SETTINGS.DRAFT_MODEL); writer.client = client
     draft = writer.write(
         purpose=inp["prompt"],
         intent=intent.get("label"),
         tone=inp["desired_tone"],
-        recipient=inp.get("recipient"),
+        recipient=recipient_res.get("email") or recipient_res.get("display") or None,
+        recipient_name=recipient_res.get("first") or recipient_res.get("display") or None,  # requires updated agent
         constraints=inp.get("constraints", []),
         bullets=bool(inp.get("bullets", False)),
         length=inp.get("length", "medium"),
         include_subject=bool(inp.get("include_subject", True)),
-        sender_name=(inp.get("profile", {}) or {}).get("sender_name"),
+        sender_name=sender_name,
+        signoff=signoff,
     )
     if not draft.get("ok"):
         return {"parsed": parsed, "intent": intent, "errors": draft.get("errors", ["Draft failed."])}
+
     draft_subject = draft.get("subject", "")
-    draft_body = draft.get("body", "")
+    draft_body = _fix_placeholders(draft.get("body", ""), sender_name)  # sanitize placeholders early
     on_log("Draft ready."); on_progress(40)
 
     # ---- Step 3: Tone Style
     on_status("🎨 Styling tone…"); on_log(f"Styling to '{inp['desired_tone']}'…")
-    stylist = ToneStylistAgent(model=SETTINGS.STYLE_MODEL) ; stylist.client = client
+    stylist = ToneStylistAgent(model=SETTINGS.STYLE_MODEL); stylist.client = client
     styled = stylist.style(base_text=draft_body, tone=inp["desired_tone"], constraints=inp.get("constraints", []))
-    styled_text = styled["styled_text"] if styled.get("ok") else draft_body
+    styled_text = _fix_placeholders(styled["styled_text"] if styled.get("ok") else draft_body, sender_name)
     on_progress(60)
 
     # ---- Step 4: Review
     on_status("🧪 Reviewing grammar, tone, coherence…"); on_log("Running review…")
-    reviewer = ReviewValidatorAgent(model=SETTINGS.REVIEW_MODEL) ; reviewer.client = client
+    reviewer = ReviewValidatorAgent(model=SETTINGS.REVIEW_MODEL); reviewer.client = client
     review = reviewer.review(
         text=styled_text,
         expected_tone=inp.get("expected_tone_for_review", "neutral"),
-        recipient=inp.get("recipient"),
+        recipient=recipient_res.get("display") or recipient_res.get("email") or None,
         constraints=inp.get("constraints", []),
-        context={"intent": intent.get("label")},
+        context={"intent": intent.get("label"), "sender_name": sender_name},
     )
-    revised = review.get("revised_text") or styled_text
+    revised = _fix_placeholders(review.get("revised_text") or styled_text, sender_name)
     on_progress(80)
 
     # ---- Step 5: Personalize
     on_status("🎯 Personalizing (if profile/prior provided)…"); on_log("Personalizing draft…")
-    personalizer = PersonalizationAgent(model=SETTINGS.PERS_MODEL) ; personalizer.client = client
+    personalizer = PersonalizationAgent(model=SETTINGS.PERS_MODEL); personalizer.client = client
     pers = personalizer.personalize(
         base_text=revised,
         profile=inp.get("profile", {}),
@@ -155,17 +227,17 @@ def run_pipeline(
         depth=inp.get("personalization_depth", "light"),
         constraints=inp.get("constraints", []),
     )
-    final_text = pers.get("personalized_text", revised)
+    final_text = _fix_placeholders(pers.get("personalized_text", revised), sender_name)
     on_progress(90)
 
     # ---- Step 6: Route & Memory
     on_status("🧭 Logging & computing next recommended step…"); on_log("Routing & memory update…")
-    router = RoutingMemoryAgent()  # uses its own persistence
+    router = RoutingMemoryAgent()  # uses its own persistence/fallback
     decision = router.log_and_route(
         text=final_text,
         subject=draft_subject,
         stage="personalized",
-        recipient=inp.get("recipient"),
+        recipient=recipient_res.get("display") or recipient_res.get("email") or None,
         parsed_fields=parsed,
         intent_detection=intent,
         review_result=review,
