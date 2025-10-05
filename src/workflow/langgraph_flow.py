@@ -5,6 +5,8 @@ from typing import Any, Dict, List, Optional, Callable, TypedDict
 import json
 import os
 
+from pathlib import Path 
+
 from config.settings import SETTINGS
 from integrations.openai_client import get_client
 
@@ -41,21 +43,42 @@ class PipelineOutputs(TypedDict, total=False):
     routing: Dict[str, Any]
     errors: List[str]
 
-def _ensure_dirs() -> None:
-    """Make sure runtime-writable files/dirs exist; seed from repo defaults if available."""
-    # Ensure parent dirs
-    Path(SETTINGS.USER_PROFILES_PATH).parent.mkdir(parents=True, exist_ok=True)
-    Path(SETTINGS.TONE_TOKENS_PATH).parent.mkdir(parents=True, exist_ok=True)
+def _ensure_dirs() -> Path:
+    """
+    Ensure a writable base dir exists and seed profile/tone files if missing.
+    Returns the effective base Path being used.
+    """
+    base = Path(getattr(SETTINGS, "PERSIST_DIR", str(Path.home() / ".appdata")))
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        # Fall back to a guaranteed-writable ephemeral dir
+        base = Path("/tmp/appdata")
+        base.mkdir(parents=True, exist_ok=True)
+
+    # Paths we use at runtime
+    profiles_path = base / "user_profiles.json"
+    tones_path    = base / "tone_tokens.json"
 
     # Seed tone tokens if missing
-    tone_file = Path(SETTINGS.TONE_TOKENS_PATH)
-    if not tone_file.exists():
-        default_tone_file = Path(SETTINGS.DEFAULT_TONE_TOKENS_PATH)
-        if default_tone_file.exists():
-            tone_file.write_text(default_tone_file.read_text(encoding="utf-8"), encoding="utf-8")
+    if not tones_path.exists():
+        default_tones = Path(getattr(SETTINGS, "DEFAULT_TONE_TOKENS_PATH",
+                                     str(Path(__file__).resolve().parents[2] / "data" / "tonesamples" / "tokens.json")))
+        if default_tones.exists():
+            tones_path.write_text(default_tones.read_text(encoding="utf-8"), encoding="utf-8")
         else:
-            # Minimal empty structure so downstream code doesn’t crash
-            tone_file.write_text("{}", encoding="utf-8")
+            tones_path.write_text("{}", encoding="utf-8")
+
+    # Seed profiles if missing
+    if not profiles_path.exists():
+        default_profiles = Path(getattr(SETTINGS, "DEFAULT_PROFILES_PATH",
+                                        str(Path(__file__).resolve().parents[2] / "memory" / "user_profiles.json")))
+        if default_profiles.exists():
+            profiles_path.write_text(default_profiles.read_text(encoding="utf-8"), encoding="utf-8")
+        else:
+            profiles_path.write_text(json.dumps({"default": {}}, indent=2), encoding="utf-8")
+
+    return base
 
 def run_pipeline(
     inp: PipelineInputs,
