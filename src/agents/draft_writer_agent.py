@@ -2,7 +2,8 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
 import re
-from integrations.openai_client import openai_chat
+from integrations.openai_client import openai_chat, get_client
+
 from config.settings import SETTINGS
 
 class DraftWriterAgent:
