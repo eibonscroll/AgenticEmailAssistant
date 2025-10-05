@@ -32,16 +32,15 @@ if not st.session_state.auth_ok:
 # --- End gate ---
 
 # Authenticated view only
-st.title("Hello World")
-
 st.divider()
-st.subheader("🧩 Input Parsing Agent (demo)")
+st.subheader("🧩 Input Parsing + Intent Detection")
 
 try:
     from agents.input_parsing_agent import InputParsingAgent
+    from agents.intent_detection_agent import IntentDetectionAgent
 except Exception as e:
     st.error(f"Agent import failed: {e}")
-    st.info("Did you create src/agents/input_parsing_agent.py and add 'openai' to requirements.txt?")
+    st.info("Did you create both files and add 'openai' to requirements.txt?")
 else:
     # Reusable placeholders so repeated submits overwrite previous output
     status_box = st.empty()
@@ -59,16 +58,27 @@ else:
         submitted = st.form_submit_button("Parse Prompt")
 
     if submitted:
-        # Clear previous output and show spinner while parsing
-        status_box.empty()
-        output_box.empty()
+        # Clear previous output and show spinner while running agents
+        status_box.empty(); output_box.empty()
         with status_box.container():
-            st.info("⏳ Parsing…")
-        with st.spinner("Parsing…"):
-            try:
-                agent = InputParsingAgent()  # model defaults inside the class
-                result = agent.parse(user_prompt)
-                status_box.success("Parsed successfully." if result["valid"] else "Parsed with warnings.")
-                output_box.json(result)
-            except Exception as ex:
-                status_box.error(f"Error: {ex}")
+            st.info("⏳ Running agents…")
+
+        try:
+            with st.spinner("Parsing…"):
+                parser = InputParsingAgent()
+                parsed = parser.parse(user_prompt)
+
+            with st.spinner("Classifying intent…"):
+                classifier = IntentDetectionAgent()
+                intent_res = classifier.classify(user_prompt, context=parsed.get("fields", {}))
+
+            result = {
+                "parsed_fields": parsed,                 # includes .valid, .fields{intent,recipient,tone,constraints}
+                "intent_detection": intent_res,          # label, confidence, rationale
+            }
+
+            status_box.success("Done.")
+            output_box.json(result)
+
+        except Exception as ex:
+            status_box.error(f"Error: {ex}")
