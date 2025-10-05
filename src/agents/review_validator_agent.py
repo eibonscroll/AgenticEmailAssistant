@@ -7,7 +7,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from openai import OpenAI
-
+from integrations.openai_client import openai_chat, get_client
 
 _ALLOWED_TONES = [
     "neutral", "formal", "friendly", "assertive",
