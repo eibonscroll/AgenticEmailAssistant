@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]   # -> /app
+HOME         = Path(os.getenv("HOME", "/home/appuser"))
+
 @dataclass(frozen=True)
 class Settings:
     # Models
@@ -30,8 +33,6 @@ class Settings:
     DEFAULT_TONE_SAMPLES_DIR: str = str(PROJECT_ROOT / "data" / "tonesamples")
     DEFAULT_TONE_TOKENS_PATH: str = str(PROJECT_ROOT / "data" / "tonesamples" / "tokens.json")
 
-    PROJECT_ROOT = Path(__file__).resolve().parents[1]   # -> /app
-    HOME         = Path(os.getenv("HOME", "/home/appuser"))
     DEFAULT_SIGNOFF: str = os.getenv("DEFAULT_SIGNOFF", "Best regards,")
     DEFAULT_SENDER_NAME: str = os.getenv("DEFAULT_SENDER_NAME", "Mike Purvis")
     
