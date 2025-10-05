@@ -41,9 +41,21 @@ class PipelineOutputs(TypedDict, total=False):
     routing: Dict[str, Any]
     errors: List[str]
 
-def _ensure_dirs():
-    os.makedirs(os.path.dirname(SETTINGS.USER_PROFILES_PATH), exist_ok=True)
-    os.makedirs(os.path.dirname(SETTINGS.TONE_TOKENS_PATH), exist_ok=True)
+def _ensure_dirs() -> None:
+    """Make sure runtime-writable files/dirs exist; seed from repo defaults if available."""
+    # Ensure parent dirs
+    Path(SETTINGS.USER_PROFILES_PATH).parent.mkdir(parents=True, exist_ok=True)
+    Path(SETTINGS.TONE_TOKENS_PATH).parent.mkdir(parents=True, exist_ok=True)
+
+    # Seed tone tokens if missing
+    tone_file = Path(SETTINGS.TONE_TOKENS_PATH)
+    if not tone_file.exists():
+        default_tone_file = Path(SETTINGS.DEFAULT_TONE_TOKENS_PATH)
+        if default_tone_file.exists():
+            tone_file.write_text(default_tone_file.read_text(encoding="utf-8"), encoding="utf-8")
+        else:
+            # Minimal empty structure so downstream code doesn’t crash
+            tone_file.write_text("{}", encoding="utf-8")
 
 def run_pipeline(
     inp: PipelineInputs,
