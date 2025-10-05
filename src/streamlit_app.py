@@ -31,7 +31,9 @@ if not st.session_state.auth_ok:
     st.stop()
 # --- End gate ---
 
-# Authenticated view only
+# =========================
+# 🧩 Input Parsing + Intent Detection
+# =========================
 st.divider()
 st.subheader("🧩 Input Parsing + Intent Detection")
 
@@ -72,6 +74,10 @@ else:
                 classifier = IntentDetectionAgent()
                 intent_res = classifier.classify(user_prompt, context=parsed.get("fields", {}))
 
+            # Stash for later steps (e.g., Tone Stylist)
+            st.session_state["last_constraints"] = parsed.get("fields", {}).get("constraints", [])
+            st.session_state["last_prompt"] = user_prompt
+
             result = {
                 "parsed_fields": parsed,                 # includes .valid, .fields{intent,recipient,tone,constraints}
                 "intent_detection": intent_res,          # label, confidence, rationale
@@ -82,3 +88,76 @@ else:
 
         except Exception as ex:
             status_box.error(f"Error: {ex}")
+
+# =========================
+# 🎨 Tone Stylist Agent
+# =========================
+st.divider()
+st.subheader("🎨 Tone Stylist Agent")
+
+try:
+    from agents.tone_stylist_agent import ToneStylistAgent, STYLE_TOKENS
+except Exception as e:
+    st.error(f"Tone agent import failed: {e}")
+    st.info("Make sure src/agents/tone_stylist_agent.py exists and 'openai' is in requirements.txt.")
+else:
+    # Placeholders so successive runs clear old output
+    style_status = st.empty()
+    style_output = st.empty()
+
+    # Defaults: reuse last prompt/constraints if available
+    base_default = st.session_state.get(
+        "last_prompt",
+        "Subject: Quick sync this Friday?\n\nHi Jordan,\nHope you're well. Could we grab 20 minutes on Friday to review the plan?\nThanks,\nMike",
+    )
+    constraints_default = st.session_state.get("last_constraints", [])
+
+    col1, col2 = st.columns([2, 1])
+    with col1:
+        base_text = st.text_area(
+            "Base text to style",
+            value=base_default,
+            height=220,
+            placeholder="Paste the email content to restyle…",
+            key="style_base_text",
+        )
+    with col2:
+        tone = st.selectbox(
+            "Target tone",
+            options=list(STYLE_TOKENS.keys()),
+            index=list(STYLE_TOKENS.keys()).index("neutral"),
+            key="style_tone",
+        )
+        constraints_text = st.text_area(
+            "Constraints (optional, one per line)",
+            value="\n".join(constraints_default) if constraints_default else "",
+            height=120,
+            key="style_constraints",
+        )
+
+    # Use a form so repeated clicks re-trigger cleanly
+    with st.form("style_form", clear_on_submit=False):
+        submitted_style = st.form_submit_button("Style Tone")
+
+    if submitted_style:
+        # Clear previous output and show spinner
+        style_status.empty(); style_output.empty()
+        with style_status.container():
+            st.info("🎛️ Styling tone…")
+
+        # Build constraints list from textarea
+        constraints = [line.strip() for line in constraints_text.splitlines() if line.strip()]
+
+        with st.spinner("Rewriting…"):
+            agent = ToneStylistAgent()
+            res = agent.style(base_text=base_text, tone=tone, constraints=constraints)
+
+        if res["ok"]:
+            style_status.success(f"Done. Applied tone: {res['tone']}")
+            style_output.markdown(f"```\n{res['styled_text']}\n```")
+            with st.expander("Debug: tokens used"):
+                st.write(res["tokens"])
+        else:
+            style_status.error("Tone styling failed.")
+            if res.get("errors"):
+                st.error("\n".join(res["errors"]))
