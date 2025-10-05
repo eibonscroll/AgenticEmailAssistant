@@ -182,7 +182,6 @@ def run_pipeline(
         intent=intent.get("label"),
         tone=inp["desired_tone"],
         recipient=recipient_res.get("email") or recipient_res.get("display") or None,
-        recipient_name=recipient_res.get("first") or recipient_res.get("display") or None,  # requires updated agent
         constraints=inp.get("constraints", []),
         bullets=bool(inp.get("bullets", False)),
         length=inp.get("length", "medium"),
