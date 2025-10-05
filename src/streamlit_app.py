@@ -37,33 +37,6 @@ st.title("Hello World")
 st.divider()
 st.subheader("🧩 Input Parsing Agent (demo)")
 
-# Lazy-import so app still loads even if openai isn't installed yet
-try:
-    from agents.input_parsing_agent import InputParsingAgent
-except Exception as e:
-    st.error(f"Agent import failed: {e}")
-    st.info("Did you create src/agents/input_parsing_agent.py and add 'openai' to requirements.txt?")
-else:
-    # Prompt box + submit button
-    default_prompt = "Write a persuasive email to jane.doe@example.com asking for a meeting Friday. Keep it under 150 words."
-    user_prompt = st.text_area("Enter your prompt", value=default_prompt, height=160, placeholder="What should the email assistant do?")
-    if st.button("Parse Prompt"):
-        with st.spinner("Parsing..."):
-            try:
-                agent = InputParsingAgent()  # uses model='gpt-4o-mini' by default
-                result = agent.parse(user_prompt)
-                st.success("Parsed successfully." if result["valid"] else "Parsed with warnings.")
-                st.json(result)
-            except Exception as ex:
-                st.error(f"Error: {ex}")
-                st.stop()
-
-# Authenticated view only
-st.title("Hello World")
-
-st.divider()
-st.subheader("🧩 Input Parsing Agent (demo)")
-
 try:
     from agents.input_parsing_agent import InputParsingAgent
 except Exception as e:
