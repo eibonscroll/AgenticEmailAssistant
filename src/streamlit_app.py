@@ -57,3 +57,45 @@ else:
             except Exception as ex:
                 st.error(f"Error: {ex}")
                 st.stop()
+
+# Authenticated view only
+st.title("Hello World")
+
+st.divider()
+st.subheader("🧩 Input Parsing Agent (demo)")
+
+try:
+    from agents.input_parsing_agent import InputParsingAgent
+except Exception as e:
+    st.error(f"Agent import failed: {e}")
+    st.info("Did you create src/agents/input_parsing_agent.py and add 'openai' to requirements.txt?")
+else:
+    # Reusable placeholders so repeated submits overwrite previous output
+    status_box = st.empty()
+    output_box = st.empty()
+
+    default_prompt = "Write a persuasive email to jane.doe@example.com asking for a meeting Friday. Keep it under 150 words."
+    with st.form("parse_form", clear_on_submit=False):
+        user_prompt = st.text_area(
+            "Enter your prompt",
+            value=default_prompt,
+            height=160,
+            placeholder="What should the email assistant do?",
+            key="user_prompt",
+        )
+        submitted = st.form_submit_button("Parse Prompt")
+
+    if submitted:
+        # Clear previous output and show spinner while parsing
+        status_box.empty()
+        output_box.empty()
+        with status_box.container():
+            st.info("⏳ Parsing…")
+        with st.spinner("Parsing…"):
+            try:
+                agent = InputParsingAgent()  # model defaults inside the class
+                result = agent.parse(user_prompt)
+                status_box.success("Parsed successfully." if result["valid"] else "Parsed with warnings.")
+                output_box.json(result)
+            except Exception as ex:
+                status_box.error(f"Error: {ex}")
