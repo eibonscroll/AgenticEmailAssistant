@@ -27,16 +27,12 @@ Rules:
 
 def _coerce_json(obj: Any) -> Dict[str, Any]:
     """Accept (text, meta) tuple, raw text, or dict and return a dict."""
-    # unwrap tuple from openai_chat
     if isinstance(obj, tuple) and len(obj) >= 1:
         obj = obj[0]
-
     if isinstance(obj, dict):
         return obj
-
     if isinstance(obj, str):
         s = obj.strip()
-        # Some models may wrap in code fences — strip them.
         if s.startswith("```"):
             s = re.sub(r"^```(?:json)?\s*", "", s)
             s = re.sub(r"\s*```$", "", s)
@@ -44,24 +40,17 @@ def _coerce_json(obj: Any) -> Dict[str, Any]:
             return json.loads(s)
         except Exception:
             return {"ok": False, "errors": ["LLM returned non-JSON payload"], "raw": s}
-
     return {"ok": False, "errors": [f"Unsupported response type: {type(obj)}"]}
-
 
 def _strip_subject_prefix(text: str) -> str:
     return re.sub(r"^\s*Subject:\s*", "", text or "", flags=re.I)
 
-
 def _apply_placeholders(body: str, sender_name: Optional[str], signoff: Optional[str]) -> str:
     if not body:
         return body
-    # Replace common placeholders
     body = re.sub(r"\[\s*(?:your\s+name|name)\s*\]", sender_name or " ", body, flags=re.I)
-    # Remove any double spaces left by placeholder removal
     body = re.sub(r"[ \t]{2,}", " ", body)
-    # If signoff is provided and not already present, add it neatly
     if signoff and sender_name:
-        # If body already ends with sender name/signoff, don't duplicate
         tail = f"{signoff}\n{sender_name}".strip()
         if tail.lower() not in body.strip().lower():
             if not body.endswith("\n"):
@@ -69,11 +58,25 @@ def _apply_placeholders(body: str, sender_name: Optional[str], signoff: Optional
             body += f"\n{signoff}\n{sender_name}"
     return body
 
+def _first_name_from_recipient(rec: Optional[str]) -> Optional[str]:
+    if not rec:
+        return None
+    r = rec.strip()
+    if not r:
+        return None
+    # email form
+    if "@" in r and not any(c.isspace() for c in r):
+        local = r.split("@", 1)[0]
+        parts = [p for p in re.split(r"[._\-+]+", local) if p]
+        return parts[0].title() if parts else None
+    # free-text name
+    parts = [p for p in re.split(r"\s+", r) if p]
+    return parts[0].title() if parts else None
 
 class DraftWriterAgent:
     def __init__(self, model: str = "gpt-4o-mini"):
         self.model = model
-        self.client = None  # optional; your wrapper uses get_client() internally
+        self.client = None  # optional; wrapper uses get_client() internally
 
     def write(
         self,
@@ -88,8 +91,11 @@ class DraftWriterAgent:
         include_subject: bool = True,
         sender_name: Optional[str] = None,
         signoff: Optional[str] = None,
+        recipient_name: Optional[str] = None,  # <— NEW
+        **_: Any,  # <— absorb extra kwargs safely
     ) -> Dict[str, Any]:
-        # Compose messages
+        greet_name = recipient_name or _first_name_from_recipient(recipient)
+
         system = {"role": "system", "content": _JSON_SCHEMA}
         wants_bullets = "yes" if bullets else "no"
         user_parts = [
@@ -97,10 +103,13 @@ class DraftWriterAgent:
             f"Intent: {intent or 'unknown'}",
             f"Desired tone: {tone}",
             f"Recipient: {recipient or 'unknown'}",
+            f"Greeting name (if known): {greet_name or 'unknown'}",
             f"Include subject: {include_subject}",
             f"Length: {length}",
             f"Bullet points: {wants_bullets}",
-            f"Constraints:\n- " + "\n- ".join(constraints) if constraints else "Constraints: (none)",
+            (f"Constraints:\n- " + "\n- ".join(constraints)) if constraints else "Constraints: (none)",
+            "If a greeting name is provided, start with an appropriate greeting (e.g., 'Hi Jane,').",
+            "Do not include placeholder names; use the provided sender name if present.",
         ]
         if sender_name:
             user_parts.append(f"Sender name: {sender_name}")
@@ -109,30 +118,23 @@ class DraftWriterAgent:
 
         user = {"role": "user", "content": "\n".join(user_parts)}
 
-        # Call model (supports both call styles)
         raw = openai_chat(self.model, system, user, json_mode=True)
-
         data = _coerce_json(raw)
 
         ok = bool(data.get("ok", True))
         subject = _strip_subject_prefix((data.get("subject") or "").strip())
         body = (data.get("body") or "").strip()
 
-        # Post-process placeholders & signoff
         body = _apply_placeholders(body, sender_name=sender_name, signoff=signoff)
 
-        # If model forgot subject but include_subject=True, create a reasonable fallback
         if include_subject and not subject:
-            # crude subject heuristic from purpose
             subject = purpose.split("\n", 1)[0].strip()
             subject = re.sub(r"^\s*(write|draft|create)\s*(an?\s*)?email\s*(about|to)?\s*[:\-]*\s*", "", subject, flags=re.I)
             subject = subject or "Quick sync"
 
-        # If include_subject=False, blank it out even if model returned one
         if not include_subject:
             subject = ""
 
-        # Best-effort outline
         outline = data.get("outline") or []
 
         resp: Dict[str, Any] = {
@@ -143,6 +145,5 @@ class DraftWriterAgent:
             "errors": [] if ok else (data.get("errors") or ["draft not ok"]),
         }
         if not resp["ok"]:
-            # Preserve raw for debugging
             resp["raw"] = data
         return resp
