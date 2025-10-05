@@ -1,5 +1,7 @@
 # streamlit_app.py
 import os, sys, json
+from pathlib import Path
+from config.settings import SETTINGS
 
 os.environ.setdefault("HOME", "/home/appuser")
 os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
@@ -16,6 +18,44 @@ from streamlit.components.v1 import html as st_html
 
 from config.settings import SETTINGS
 from workflow.langgraph_flow import run_pipeline, PipelineInputs  # UI -> workflow
+
+def _ensure_profile_file():
+    """If /data/user_profiles.json doesn't exist, seed it from the repo default."""
+    dst = Path(SETTINGS.USER_PROFILES_PATH)
+    src = Path(SETTINGS.DEFAULT_PROFILES_PATH)
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if not dst.exists() and src.exists():
+            dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    except Exception as e:
+        st.warning(f"Profile init warning: {e}")
+
+def load_profiles_default():
+    """Try persisted path → repo path → sample."""
+    candidates = [Path(SETTINGS.USER_PROFILES_PATH), Path(SETTINGS.DEFAULT_PROFILES_PATH)]
+    for p in candidates:
+        try:
+            if p.exists():
+                with open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                st.caption(f"Loaded profiles from: `{p}`")
+                return data
+        except Exception as e:
+            st.warning(f"Could not load profiles from {p}: {e}")
+    # Safe sample fallback
+    return {
+        "default": {
+            "sender_name": "Mike Purvis",
+            "sender_role": "ML Engineer",
+            "sender_company": "Phoenix Labs",
+            "pref_greeting": "Hi",
+            "pref_signoff": "Best regards,"
+        }
+    }
+
+# Call once before UI
+_ensure_profile_file()
+
 
 # ---------------------------
 # Password gate
