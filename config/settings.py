@@ -7,6 +7,17 @@ from typing import Dict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]   # -> /app
 HOME         = Path(os.getenv("HOME", "/home/appuser"))
+DEFAULT_SIGNOFF: str = os.getenv("DEFAULT_SIGNOFF", "Best regards,")
+DEFAULT_SENDER_NAME: str = os.getenv("DEFAULT_SENDER_NAME", "Mike Purvis")
+
+# Light “anti-template” guardrails
+BANNED_TEMPLATE_PHRASES: tuple = (
+    "I hope this message finds you well",
+    "I would like to",
+    "Looking forward to your response",
+    "This email is to",
+    "I'm reaching out to",
+)
 
 @dataclass(frozen=True)
 class Settings:
