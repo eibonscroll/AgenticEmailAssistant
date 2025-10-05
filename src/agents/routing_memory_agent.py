@@ -5,7 +5,7 @@ import json
 import os
 import time
 from typing import Any, Dict, List, Optional
-
+from integrations.openai_client import openai_chat, get_client
 
 def _now_ts() -> int:
     return int(time.time())
