@@ -4,6 +4,7 @@ import json
 from typing import Any, Dict, List, Optional, TypedDict
 
 import streamlit as st
+from streamlit.components.v1 import html as st_html  # for copy-to-clipboard button
 
 # Optional: LangGraph scaffolding (we still run step-by-step for live status)
 try:
@@ -184,6 +185,7 @@ status = st.empty()
 progress = st.progress(0)
 log_box = st.empty()
 result_box = st.empty()
+final_editor = st.empty()  # <-- editable final email UI will render here
 
 # ---------------------------
 # Pipeline implementation
@@ -234,6 +236,7 @@ def run_pipeline():
         log("Parsing failed; stopping.")
         progress.progress(100)
         result_box.json({"parsed": parsed, "errors": state["errors"]})
+        final_editor.empty()
         return
     log("Classifying intent…")
     classifier = IntentDetectionAgent()
@@ -262,6 +265,7 @@ def run_pipeline():
         log("Draft generation failed; stopping.")
         progress.progress(100)
         result_box.json({"parsed": parsed, "intent": intent, "draft": draft, "errors": state["errors"]})
+        final_editor.empty()
         return
     state["draft_subject"] = draft.get("subject", "")
     state["draft_body"] = draft.get("body", "")
@@ -335,7 +339,7 @@ def run_pipeline():
     log(f"Next route → {decision['route']}: {decision.get('reason','')}")
     progress.progress(100)
 
-    # ---- Final Results
+    # ---- Final Results JSON
     status.success("✅ Pipeline complete")
     output = {
         "parsed": parsed,
@@ -348,14 +352,78 @@ def run_pipeline():
     }
     result_box.json(output)
 
+    # ---- Final Editable Email + Copy/Export
+    with final_editor.container():
+        st.subheader("✍️ Final Email (editable)")
+
+        # Pre-fill with final values
+        subj_key = "final_subject"
+        body_key = "final_body"
+
+        # Initialize once so user edits persist across reruns
+        if subj_key not in st.session_state:
+            st.session_state[subj_key] = state.get("draft_subject", "") or ""
+        if body_key not in st.session_state:
+            st.session_state[body_key] = state.get("personalized_text", "") or state.get("styled_text", "")
+
+        edited_subject = st.text_input("Subject", value=st.session_state[subj_key], key=subj_key)
+        edited_body = st.text_area("Body", value=st.session_state[body_key], height=260, key=body_key)
+
+        col1, col2, col3, col4 = st.columns([1,1,1,2])
+        with col1:
+            if st.button("Save edits"):
+                # Persist edits back to session for downstream steps or subsequent downloads
+                st.session_state["last_draft_subject"] = edited_subject
+                st.session_state["last_personalized_text"] = edited_body
+                st.success("Edits saved.")
+
+        # Copy to clipboard (browser-side)
+        with col2:
+            st_html(
+                f"""
+                <button onclick="navigator.clipboard.writeText({json.dumps(edited_body)})"
+                        style="padding:8px 12px; cursor:pointer;">
+                    Copy Body
+                </button>
+                """,
+                height=40,
+            )
+
+        # Download as .txt
+        with col3:
+            txt_content = (f"Subject: {edited_subject}\n\n{edited_body}").encode("utf-8")
+            st.download_button(
+                "Download .txt",
+                data=txt_content,
+                file_name="email.txt",
+                mime="text/plain",
+            )
+
+        # Download as .eml (simple RFC822)
+        with col4:
+            eml_lines = []
+            if state.get("recipient"):
+                eml_lines.append(f"To: {state['recipient']}")
+            eml_lines.append(f"Subject: {edited_subject}")
+            eml_lines.append("MIME-Version: 1.0")
+            eml_lines.append("Content-Type: text/plain; charset=utf-8")
+            eml_lines.append("")  # header/body separator
+            eml = ("\n".join(eml_lines) + edited_body).encode("utf-8")
+            st.download_button(
+                "Download .eml",
+                data=eml,
+                file_name="email.eml",
+                mime="message/rfc822",
+            )
+
     # Save for future runs
     st.session_state["last_parsed"] = parsed
     st.session_state["last_intent"] = intent
-    st.session_state["last_draft_subject"] = state["draft_subject"]
+    st.session_state["last_draft_subject"] = edited_subject if 'edited_subject' in locals() else state["draft_subject"]
     st.session_state["last_draft_body"] = state["draft_body"]
-    st.session_state["last_styled_text"] = state["styled_text"]
+    st.session_state["last_styled_text"] = state.get("styled_text", "")
     st.session_state["last_review"] = review
-    st.session_state["last_personalized_text"] = state["personalized_text"]
+    st.session_state["last_personalized_text"] = edited_body if 'edited_body' in locals() else state["personalized_text"]
 
 
 # Run if requested
