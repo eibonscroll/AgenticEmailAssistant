@@ -88,6 +88,7 @@ else:
 
         except Exception as ex:
             status_box.error(f"Error: {ex}")
+            
 # =========================
 # ✍️ Draft Writer Agent
 # =========================
@@ -269,7 +270,114 @@ else:
             style_output.markdown(f"```\n{res['styled_text']}\n```")
             with st.expander("Debug: tokens used"):
                 st.write(res["tokens"])
+            st.session_state["last_styled_text"] = res["styled_text"]
         else:
             style_status.error("Tone styling failed.")
             if res.get("errors"):
                 st.error("\n".join(res["errors"]))
+
+# =========================
+# 🧪 Review & Validator
+# =========================
+st.divider()
+st.subheader("🧪 Review & Validator")
+
+try:
+    from agents.review_validator_agent import ReviewValidatorAgent, _ALLOWED_TONES as _RV_TONES
+except Exception as e:
+    st.error(f"Review agent import failed: {e}")
+    st.info("Make sure src/agents/review_validator_agent.py exists and 'openai' is in requirements.txt.")
+else:
+    rv_status = st.empty()
+    rv_out = st.empty()
+
+    # Prefer the latest styled text; otherwise the last draft; else a sample
+    default_text = (
+        st.session_state.get("last_styled_text")
+        or st.session_state.get("last_draft_body")
+        or "Hi Jordan,\n\nFollowing up on the plan for Friday. Could we set 20 minutes to align on next steps?\n\nThanks,\nMike"
+    )
+
+    col1, col2 = st.columns([2, 1])
+    with col1:
+        review_text = st.text_area(
+            "Text to review",
+            value=default_text,
+            height=240,
+            placeholder="Paste the email content to review…",
+            key="rv_text",
+        )
+    with col2:
+        expected_tone = st.selectbox(
+            "Expected tone",
+            options=_RV_TONES,
+            index=_RV_TONES.index("neutral"),
+            key="rv_expected_tone",
+        )
+        constraints_text = st.text_area(
+            "Constraints (optional, one per line)",
+            value="\n".join(st.session_state.get("last_constraints", [])) if st.session_state.get("last_constraints") else "",
+            height=120,
+            key="rv_constraints",
+        )
+        recipient = st.text_input("Recipient (optional)", value="", key="rv_recipient")
+
+    with st.form("rv_form", clear_on_submit=False):
+        run_review = st.form_submit_button("Run Review")
+
+    if run_review:
+        rv_status.empty(); rv_out.empty()
+        with rv_status.container():
+            st.info("🔎 Reviewing…")
+
+        constraints = [c.strip() for c in constraints_text.splitlines() if c.strip()]
+        try:
+            agent = ReviewValidatorAgent()
+            res = agent.review(
+                text=review_text,
+                expected_tone=expected_tone,
+                recipient=recipient or None,
+                constraints=constraints,
+                context={"source": "ui"},
+            )
+        except Exception as ex:
+            rv_status.error(f"Review failed: {ex}")
+        else:
+            rv_status.success("Review complete.")
+
+            # Scores
+            g, t, c = res["scores"]["grammar"], res["scores"]["tone"], res["scores"]["coherence"]
+            s1, s2, s3 = st.columns(3)
+            with s1:
+                st.metric("Grammar", f"{g}/100")
+                st.progress(g/100)
+            with s2:
+                st.metric("Tone Alignment", f"{t}/100")
+                st.progress(t/100)
+            with s3:
+                st.metric("Coherence", f"{c}/100")
+                st.progress(c/100)
+
+            # Flags / issues / suggestions
+            if res.get("flags"):
+                st.caption("Flags")
+                st.write(", ".join(res["flags"]))
+            if res.get("issues"):
+                st.caption("Issues")
+                for i in res["issues"]:
+                    st.write(f"• {i}")
+            if res.get("suggestions"):
+                st.caption("Suggestions")
+                for s in res["suggestions"]:
+                    st.write(f"• {s}")
+
+            # Revised text
+            st.subheader("Proposed Revision")
+            rv_out.markdown(f"```\n{res['revised_text']}\n```")
+
+            # Optionally let user keep this as the latest styled/draft text
+            if st.button("Use this revision"):
+                st.session_state["last_styled_text"] = res["revised_text"]
+                st.session_state["last_draft_body"] = res["revised_text"]
+                st.success("Saved revision for downstream steps.")
+
