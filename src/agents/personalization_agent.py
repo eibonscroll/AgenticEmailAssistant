@@ -6,6 +6,7 @@ import os
 from typing import Any, Dict, List, Optional
 
 from openai import OpenAI
+from integrations.openai_client import openai_chat, get_client
 
 # Safe, common profile fields you might pass from your app or storage
 SAFE_PROFILE_KEYS = {
