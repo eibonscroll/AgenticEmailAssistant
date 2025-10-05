@@ -1,6 +1,9 @@
 # streamlit_app.py
 import os, sys, json
 
+os.environ.setdefault("HOME", "/home/appuser")
+os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
+
 # Make sure Python can see sibling packages like "config"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))  # -> /app
 if ROOT not in sys.path:
