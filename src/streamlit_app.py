@@ -1,5 +1,12 @@
 # streamlit_app.py
-import os, json
+import os, sys, json
+
+# Make sure Python can see sibling packages like "config"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))  # -> /app
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+# ---------------------------------------------------------------
+
 from typing import Any, Dict, List, Optional
 import streamlit as st
 from streamlit.components.v1 import html as st_html
