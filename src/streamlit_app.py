@@ -3,6 +3,7 @@ import os, sys, json
 from pathlib import Path
 from config.settings import SETTINGS
 
+
 os.environ.setdefault("HOME", "/home/appuser")
 os.environ.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
 
