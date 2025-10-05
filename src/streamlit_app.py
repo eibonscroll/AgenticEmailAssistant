@@ -187,40 +187,12 @@ def render_final_editor(subject: str, body: str, to_addr: Optional[str]):
                 st.success("Edits saved.")
 
         with col2:
-            # More reliable copy (Clipboard API + fallback to execCommand)
-            st_html(
-                f"""
-                <div>
-                  <button id="copyBtn" style="padding:8px 12px; cursor:pointer;"
-                    onclick="(async () => {{
-                      const text = {json.dumps(edited_body)};
-                      try {{
-                        // Try modern Clipboard API
-                        await navigator.clipboard.writeText(text);
-                      }} catch (e) {{
-                        // Fallback: create a hidden textarea and execCommand('copy')
-                        const ta = document.createElement('textarea');
-                        ta.value = text;
-                        ta.style.position = 'fixed';
-                        ta.style.left = '-9999px';
-                        document.body.appendChild(ta);
-                        ta.focus();
-                        ta.select();
-                        document.execCommand('copy');
-                        document.body.removeChild(ta);
-                      }}
-                      // Visual feedback on the button
-                      const btn = document.getElementById('copyBtn');
-                      const old = btn.innerText;
-                      btn.innerText = 'Copied!';
-                      setTimeout(() => btn.innerText = old, 1200);
-                    }})()">
-                    Copy Body
-                  </button>
-                </div>
-                """,
-                height=50,
-            )
+            # Native Streamlit copy icons (most reliable)
+            st.caption("Copy Subject")
+            st.code(edited_subject, language=None)
+        
+            st.caption("Copy Body")
+            st.code(edited_body, language=None)
 
         with col3:
             txt_content = (f"Subject: {edited_subject}\n\n{edited_body}").encode("utf-8")
