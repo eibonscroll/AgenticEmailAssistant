@@ -2,6 +2,12 @@ FROM python:3.13.5-slim
 
 WORKDIR /app
 
+ENV HOME=/home/appuser \
+    STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
+    PYTHONPATH=/app:/app/src
+RUN useradd -m -u 1000 appuser && mkdir -p $HOME/.streamlit && chown -R appuser:appuser $HOME
+USER appuser
+
 RUN apt-get update && apt-get install -y \
     build-essential \
     curl \
