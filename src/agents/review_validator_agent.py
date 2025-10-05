@@ -52,10 +52,9 @@ class ReviewValidatorAgent:
         context = context or {}
 
         system = (
-            "You are a senior writing QA assistant. Analyze the provided email text. "
-            "Rate GRAMMAR, TONE ALIGNMENT (vs expected tone), and CONTEXTUAL COHERENCE on a 0-100 scale. "
-            "Identify specific issues and suggest concise, actionable fixes. "
-            "Return ONLY valid JSON with keys: scores{grammar,tone,coherence}, flags[], issues[], suggestions[], revised_text."
+            "You review and lightly revise emails for grammar, tone, and coherence.\n"
+            "Do NOT remove or alter the final signoff or the sender's name.\n"
+            "If a placeholder like '[Your Name]' appears, replace it with the provided sender_name from context.\n"
         )
 
         user_payload = {
