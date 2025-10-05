@@ -1,0 +1,18 @@
+{
+  "default": {
+    "sender_name": "Mike Purvis",
+    "sender_role": "ML Engineer",
+    "sender_company": "Phoenix Labs",
+    "pref_greeting": "Hi",
+    "pref_signoff": "Best regards,"
+  },
+  "jordan@example.com": {
+    "recipient_first_name": "Jordan",
+    "recipient_role": "PM",
+    "recipient_company": "Acme",
+    "relationship": "Met at Denver meetup in Sept.",
+    "last_interaction": "Spoke on 2025-09-22 about pilot scope",
+    "pref_greeting": "Hi",
+    "pref_signoff": "Best regards,"
+  }
+}
