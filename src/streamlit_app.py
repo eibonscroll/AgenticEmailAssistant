@@ -187,14 +187,39 @@ def render_final_editor(subject: str, body: str, to_addr: Optional[str]):
                 st.success("Edits saved.")
 
         with col2:
+            # More reliable copy (Clipboard API + fallback to execCommand)
             st_html(
                 f"""
-                <button onclick="navigator.clipboard.writeText({json.dumps(edited_body)})"
-                        style="padding:8px 12px; cursor:pointer;">
+                <div>
+                  <button id="copyBtn" style="padding:8px 12px; cursor:pointer;"
+                    onclick="(async () => {{
+                      const text = {json.dumps(edited_body)};
+                      try {{
+                        // Try modern Clipboard API
+                        await navigator.clipboard.writeText(text);
+                      }} catch (e) {{
+                        // Fallback: create a hidden textarea and execCommand('copy')
+                        const ta = document.createElement('textarea');
+                        ta.value = text;
+                        ta.style.position = 'fixed';
+                        ta.style.left = '-9999px';
+                        document.body.appendChild(ta);
+                        ta.focus();
+                        ta.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(ta);
+                      }}
+                      // Visual feedback on the button
+                      const btn = document.getElementById('copyBtn');
+                      const old = btn.innerText;
+                      btn.innerText = 'Copied!';
+                      setTimeout(() => btn.innerText = old, 1200);
+                    }})()">
                     Copy Body
-                </button>
+                  </button>
+                </div>
                 """,
-                height=40,
+                height=50,
             )
 
         with col3:
