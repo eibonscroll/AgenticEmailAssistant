@@ -1,4 +1,5 @@
 import os
+import json
 import streamlit as st
 
 # --- Password gate (set APP_PASSWORD in your Space: Settings → Variables and secrets) ---
@@ -380,4 +381,134 @@ else:
                 st.session_state["last_styled_text"] = res["revised_text"]
                 st.session_state["last_draft_body"] = res["revised_text"]
                 st.success("Saved revision for downstream steps.")
+
+# =========================
+# 🎯 Personalization Agent
+# =========================
+st.divider()
+st.subheader("🎯 Personalization Agent")
+
+try:
+    from agents.personalization_agent import PersonalizationAgent
+except Exception as e:
+    st.error(f"Personalization agent import failed: {e}")
+    st.info("Make sure src/agents/personalization_agent.py exists and 'openai' is in requirements.txt.")
+else:
+    p_status = st.empty()
+    p_out = st.empty()
+
+    # Prefer the latest styled/draft text
+    base_default = (
+        st.session_state.get("last_styled_text")
+        or st.session_state.get("last_draft_body")
+        or "Hi {{recipient_first_name}},\n\nFollowing up on our last conversation about the plan for Friday..."
+    )
+
+    # Provide editable JSONs (persist last edits in session)
+    if "profile_json" not in st.session_state:
+        st.session_state["profile_json"] = json.dumps({
+            "recipient_first_name": "Jordan",
+            "recipient_role": "PM",
+            "recipient_company": "Acme",
+            "relationship": "Met at Denver meetup in Sept.",
+            "last_interaction": "Spoke on 2025-09-22 about pilot scope",
+            "pref_greeting": "Hi",
+            "pref_signoff": "Best regards,",
+            "sender_name": "Mike Purvis",
+            "sender_role": "ML Engineer",
+            "sender_company": "Phoenix Labs"
+        }, indent=2)
+
+    if "prior_json" not in st.session_state:
+        st.session_state["prior_json"] = json.dumps([
+            {
+                "from": "Jordan",
+                "date": "2025-09-22",
+                "summary": "Asked for a concise plan and timeline; prefers Friday mornings MT.",
+            }
+        ], indent=2)
+
+    colL, colR = st.columns([2, 1])
+    with colL:
+        base_text = st.text_area(
+            "Base text to personalize",
+            value=base_default,
+            height=240,
+            placeholder="Paste the email content to personalize…",
+            key="pers_base_text",
+        )
+    with colR:
+        depth = st.selectbox("Personalization depth", options=["light", "medium", "deep"], index=0, key="pers_depth")
+        constraints_text = st.text_area(
+            "Constraints (optional, one per line)",
+            value="\n".join(st.session_state.get("last_constraints", [])) if st.session_state.get("last_constraints") else "",
+            height=100,
+            key="pers_constraints",
+        )
+        st.caption("Profile JSON")
+        st.session_state["profile_json"] = st.text_area(
+            label=" ",
+            value=st.session_state["profile_json"],
+            height=180,
+            key="pers_profile_json_area",
+            label_visibility="collapsed",
+        )
+        st.caption("Prior Messages JSON")
+        st.session_state["prior_json"] = st.text_area(
+            label="  ",
+            value=st.session_state["prior_json"],
+            height=140,
+            key="pers_prior_json_area",
+            label_visibility="collapsed",
+        )
+
+    with st.form("personalize_form", clear_on_submit=False):
+        submit_pers = st.form_submit_button("Personalize")
+
+    if submit_pers:
+        p_status.empty(); p_out.empty()
+        with p_status.container():
+            st.info("🎯 Personalizing…")
+
+        # Parse JSON inputs
+        try:
+            profile = json.loads(st.session_state["profile_json"]) if st.session_state["profile_json"].strip() else {}
+            prior_msgs = json.loads(st.session_state["prior_json"]) if st.session_state["prior_json"].strip() else []
+        except Exception as e:
+            p_status.error(f"Invalid JSON: {e}")
+        else:
+            constraints = [c.strip() for c in constraints_text.splitlines() if c.strip()]
+            try:
+                agent = PersonalizationAgent()
+                res = agent.personalize(
+                    base_text=base_text,
+                    profile=profile,
+                    prior_messages=prior_msgs,
+                    depth=depth,
+                    constraints=constraints,
+                )
+            except Exception as ex:
+                p_status.error(f"Personalization failed: {ex}")
+            else:
+                if res.get("ok"):
+                    p_status.success("Personalization complete.")
+                    st.session_state["last_personalized_text"] = res.get("personalized_text", base_text)
+                    p_out.markdown(f"```\n{st.session_state['last_personalized_text']}\n```")
+
+                    with st.expander("Details"):
+                        used = res.get("used_profile_fields") or []
+                        refs = res.get("referenced_messages") or []
+                        warns = res.get("warnings") or []
+                        if used:
+                            st.write("**Used profile fields:** " + ", ".join(used))
+                        if refs:
+                            st.write("**Referenced messages:**")
+                            for r in refs:
+                                st.write(f"• {r}")
+                        if warns:
+                            st.write("**Warnings:**")
+                            for w in warns:
+                                st.write(f"• {w}")
+                else:
+                    p_status.error("Personalization returned no result.")
 
