@@ -5,7 +5,7 @@ import os
 from typing import Dict, List, Optional
 
 from openai import OpenAI
-
+from integrations.openai_client import openai_chat, get_client
 
 # Token bank: short, composable directives the LLM will follow.
 STYLE_TOKENS: Dict[str, List[str]] = {
