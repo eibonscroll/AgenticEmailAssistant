@@ -512,3 +512,104 @@ else:
                 else:
                     p_status.error("Personalization returned no result.")
 
+# =========================
+# 🧭 Routing & Memory Agent
+# =========================
+st.divider()
+st.subheader("🧭 Routing & Memory Agent")
+
+try:
+    from agents.routing_memory_agent import RoutingMemoryAgent, MemoryStore
+except Exception as e:
+    st.error(f"Routing/Memory agent import failed: {e}")
+    st.info("Make sure src/agents/routing_memory_agent.py exists.")
+else:
+    route_status = st.empty()
+    route_out = st.empty()
+
+    # Choose what text/stage we're routing
+    latest_text = (
+        st.session_state.get("last_personalized_text")
+        or st.session_state.get("last_styled_text")
+        or st.session_state.get("last_draft_body")
+        or ""
+    )
+    # Infer stage from what we have
+    if "last_personalized_text" in st.session_state:
+        inferred_stage = "personalized"
+    elif "last_styled_text" in st.session_state:
+        inferred_stage = "styled"
+    elif "last_draft_body" in st.session_state:
+        inferred_stage = "draft"
+    else:
+        inferred_stage = "draft"
+
+    with st.form("route_form", clear_on_submit=False):
+        stage = st.selectbox("Current stage", options=["draft", "styled", "personalized"], index=["draft","styled","personalized"].index(inferred_stage))
+        recipient = st.text_input("Recipient key (email/name)", value="", placeholder="e.g., jordan@example.com")
+        subject = st.text_input("Subject (optional)", value=st.session_state.get("last_draft_subject", ""))
+
+        # Optional profile updates (merged into memory)
+        st.caption("Profile updates (JSON, optional)")
+        profile_updates_str = st.text_area(
+            label=" ",
+            height=120,
+            value=json.dumps({
+                "recipient_first_name": "Jordan",
+                "pref_greeting": "Hi",
+                "time_zone": "America/Denver"
+            }, indent=2),
+            label_visibility="collapsed",
+            key="route_profile_updates",
+        )
+
+        # Context wiring (best-effort from session state)
+        parsed_ctx = st.session_state.get("last_parsed") if "last_parsed" in st.session_state else None
+        intent_ctx = st.session_state.get("last_intent") if "last_intent" in st.session_state else None
+        review_ctx = st.session_state.get("last_review") if "last_review" in st.session_state else None
+
+        submit_route = st.form_submit_button("Log & Recommend Next Step")
+
+    if submit_route:
+        route_status.empty(); route_out.empty()
+        with route_status.container():
+            st.info("🗂️ Logging & routing…")
+
+        # Parse profile updates JSON
+        try:
+            profile_updates = json.loads(profile_updates_str) if profile_updates_str.strip() else {}
+        except Exception as e:
+            route_status.error(f"Invalid profile JSON: {e}")
+        else:
+            try:
+                agent = RoutingMemoryAgent()
+                decision = agent.log_and_route(
+                    text=latest_text,
+                    subject=subject or "",
+                    stage=stage,
+                    recipient=recipient or None,
+                    parsed_fields=parsed_ctx,
+                    intent_detection=intent_ctx,
+                    review_result=review_ctx,
+                    profile_updates=profile_updates,
+                )
+            except Exception as ex:
+                route_status.error(f"Routing failed: {ex}")
+            else:
+                route_status.success(f"Next route: {decision['route']}")
+                st.caption(decision.get("reason", ""))
+
+                with st.expander("Decision details"):
+                    st.json({
+                        "next_steps": decision.get("next_steps"),
+                        "quality": decision.get("quality"),
+                        "profile_updated": decision.get("profile_updated"),
+                    })
+
+                with st.expander("Recent draft logs"):
+                    st.json(decision.get("recent_logs", []))
+
+                if decision.get("profile"):
+                    with st.expander("Merged Profile"):
+                        st.json(decision["profile"])
+
