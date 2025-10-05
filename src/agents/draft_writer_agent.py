@@ -1,129 +1,67 @@
 # src/agents/draft_writer_agent.py
 from __future__ import annotations
-
-import json
-import os
 from typing import Any, Dict, List, Optional
-
-from openai import OpenAI
-
+import re
+from integrations.openai_client import openai_chat
+from config.settings import SETTINGS
 
 class DraftWriterAgent:
-    """
-    Generates a clear, well-structured email draft from high-level inputs.
-    Returns:
-      {
-        "ok": bool,
-        "subject": str,
-        "body": str,
-        "outline": List[str],
-        "errors": List[str]
-      }
-    """
-
-    def __init__(self, model: str = "gpt-4o-mini", temperature: float = 0.2):
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            raise RuntimeError("OPENAI_API_KEY is not set (add it in Settings → Variables and secrets).")
-        self.client = OpenAI(api_key=api_key)
-        self.model = model
-        self.temperature = temperature
+    def __init__(self, model: str = None):
+        self.model = model or SETTINGS.DRAFT_MODEL
 
     def write(
         self,
-        purpose: str,                          # the user's free-form prompt / goal
-        intent: Optional[str] = None,          # outreach, follow_up, apology, info_update, scheduling, etc.
-        tone: str = "neutral",                 # desired tone label (can be refined later by ToneStylistAgent)
-        recipient: Optional[str] = None,       # email / handle / name if known
-        constraints: Optional[List[str]] = None,
-        bullets: bool = False,                 # use bulleted key points vs paragraphs
-        length: str = "medium",                # "short" (~60-120w), "medium" (~120-200w), "long" (~200-300w)
-        include_subject: bool = True,
-        sender_name: Optional[str] = None,
+        purpose: str,
+        intent: Optional[str],
+        tone: str,
+        recipient: Optional[str],
+        recipient_name: Optional[str],
+        constraints: List[str],
+        bullets: bool,
+        length: str,
+        include_subject: bool,
+        sender_name: str,
+        signoff: str,
     ) -> Dict[str, Any]:
+        constraint_text = "; ".join(constraints) if constraints else "no hard constraints"
 
-        constraints = constraints or []
-        # Guardrails + compact spec for structure
         system = (
-            "You are a meticulous email drafting assistant. "
-            "Produce clear structure, plain language, one main CTA, and concrete next steps. "
-            "Do NOT invent facts. Keep it professional and readable."
+            "You are an assistant that drafts concise, specific emails.\n"
+            "Rules:\n"
+            f"- Avoid boilerplate/stock phrases: {', '.join(SETTINGS.BANNED_TEMPLATE_PHRASES)}.\n"
+            "- Prefer direct, concrete language and a specific CTA with a time window.\n"
+            "- Keep greetings short (use the provided recipient_name if present).\n"
+            "- Always end with the provided signoff and sender_name exactly as given.\n"
         )
 
-        # token-like directives the model must follow
-        tokens = [
-            f"[Tone={tone}]",
-            f"[Intent={intent or 'auto'}]",
-            f"[Length={length}]",
-            "[Sections=Greeting|Purpose|KeyPoints|CTA|Signoff]",
-            "[CTA=single, explicit, actionable]",
-            "[Paragraphs=short]",
-            "[Jargon=avoid]",
-            "[Subject=include]" if include_subject else "[Subject=omit]",
-            "[Bullets=yes]" if bullets else "[Bullets=no]",
-        ]
+        user = (
+            f"Goal: {purpose}\n"
+            f"Intent: {intent or 'unspecified'}\n"
+            f"Tone: {tone}\n"
+            f"Length: {length}\n"
+            f"Constraints: {constraint_text}\n"
+            f"Recipient: {recipient or ''}\n"
+            f"Recipient first name (preferred for greeting): {recipient_name or ''}\n"
+            f"Signoff: {signoff}\n"
+            f"Sender name: {sender_name}\n"
+            "Return JSON with keys: subject, body.\n"
+            "Subject should be concrete. Body should:\n"
+            "- Start with 'Hi <FirstName>,' when recipient_name is provided, else 'Hi,'.\n"
+            "- Present the ask in the first sentence without throat-clearing.\n"
+            "- Include a specific time suggestion and a fallback.\n"
+            "- End with signoff + sender_name.\n"
+        )
 
-        # Build the user message
-        user = {
-            "purpose": purpose.strip(),
-            "recipient": recipient or None,
-            "sender_name": sender_name or None,
-            "constraints": constraints,
-            "directives": " ".join(tokens),
-            "output_format": {
-                "subject": "string (omit or empty if Subject=omit)",
-                "body": "string with the final email text, ready to send",
-                "outline": "array of section headings (optional, for debugging)"
-            }
-        }
+        resp = openai_chat(self.model, system, user, json_mode=True)
+        subject = (resp.get("subject") or "").strip()
+        body = (resp.get("body") or "").strip()
 
-        try:
-            resp = self.client.chat.completions.create(
-                model=self.model,
-                temperature=self.temperature,
-                response_format={"type": "json_object"},
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You must output ONLY valid JSON with keys: subject, body, outline.\n"
-                            "Body must be the final email text. If subject is omitted, return subject as ''."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": (
-                            "Draft a professional email based on this spec. "
-                            "Choose the best structure for the given Intent and Constraints.\n"
-                            + json.dumps(user, ensure_ascii=False)
-                        ),
-                    },
-                ],
-                timeout=60,
-            )
-            raw = resp.choices[0].message.content or "{}"
-            data = json.loads(raw)
-            subject = (data.get("subject") or "").strip()
-            body = (data.get("body") or "").strip()
-            outline = data.get("outline") or []
+        # Post-fix: no placeholders, enforce signoff + name
+        body = re.sub(r"\[\s*(?:your\s+name|name)\s*\]", sender_name, body, flags=re.I)
+        if sender_name not in body:
+            # ensure signoff block exists at the end
+            if not body.endswith("\n"):
+                body += "\n"
+            body += f"\n{signoff}\n{sender_name}"
 
-            # Minimal sanity checks
-            if not body:
-                raise ValueError("Model returned empty body.")
-
-            return {
-                "ok": True,
-                "subject": subject,
-                "body": body,
-                "outline": outline if isinstance(outline, list) else [],
-                "errors": [],
-            }
-
-        except Exception as e:
-            return {
-                "ok": False,
-                "subject": "",
-                "body": "",
-                "outline": [],
-                "errors": [f"{type(e).__name__}: {e}"],
-            }
+        return {"ok": True, "subject": subject, "body": body}
