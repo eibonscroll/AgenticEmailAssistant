@@ -138,6 +138,27 @@ def _ensure_dirs() -> Path:
 
     return base
 
+# -----------------
+# --- Retry helpers
+# -----------------
+def _collect_feedback(obj: Dict[str, Any]) -> List[str]:
+    """Gather textual feedback from a result dict (errors/issues/flags/warnings)."""
+    msgs: List[str] = []
+    for k in ("errors", "issues", "flags", "warnings"):
+        v = obj.get(k)
+        if isinstance(v, list):
+            msgs.extend([str(x) for x in v if x])
+    return msgs
+
+def _augment_with_feedback(text: str, feedback: List[str], constraints: List[str]) -> str:
+    """Append a short, explicit editor note that models tend to follow."""
+    if not feedback and not constraints:
+        return text
+    fb = "; ".join(feedback) if feedback else ""
+    cs = "; ".join(constraints) if constraints else ""
+    note_bits = [b for b in (fb, cs) if b]
+    note = " | ".join(note_bits)
+    return f"{text}\n\n[EDITOR FEEDBACK] Please revise to address: {note}"
 
 # -------------
 # Main pipeline
@@ -149,7 +170,9 @@ def run_pipeline(
     on_progress: Callable[[int], None] = lambda _p: None,
 ) -> PipelineOutputs:
     """
-    Orchestrates the multi-agent flow; UI calls this with callbacks.
+    Orchestrates the multi-agent flow with single-step autorepair:
+    - If Review flags issues, re-style with feedback once; if still failing, re-draft with feedback once.
+    - If Draft fails, re-draft once with feedback (if any).
     """
     _ensure_dirs()
     errors: List[str] = []
@@ -174,26 +197,34 @@ def run_pipeline(
     on_log(f"Recipient resolved: {recipient_res.get('display') or recipient_res.get('email') or 'unknown'}")
     on_log(f"Sender resolved: {sender_name}")
 
-    # ---- Step 2: Draft
+    # ---- Step 2: Draft (with one retry if it fails)
     on_status("✍️ Generating initial draft…"); on_log("Writing draft…")
     writer = DraftWriterAgent(model=SETTINGS.DRAFT_MODEL); writer.client = client
-    draft = writer.write(
-        purpose=inp["prompt"],
-        intent=intent.get("label"),
-        tone=inp["desired_tone"],
-        recipient=recipient_res.get("email") or recipient_res.get("display") or None,
-        constraints=inp.get("constraints", []),
-        bullets=bool(inp.get("bullets", False)),
-        length=inp.get("length", "medium"),
-        include_subject=bool(inp.get("include_subject", True)),
-        sender_name=sender_name,
-        signoff=signoff,
-    )
+
+    def _call_writer(prompt_text: str) -> Dict[str, Any]:
+        return writer.write(
+            purpose=prompt_text,
+            intent=intent.get("label"),
+            tone=inp["desired_tone"],
+            recipient=recipient_res.get("email") or recipient_res.get("display") or None,
+            constraints=inp.get("constraints", []),
+            bullets=bool(inp.get("bullets", False)),
+            length=inp.get("length", "medium"),
+            include_subject=bool(inp.get("include_subject", True)),
+            sender_name=sender_name,
+            signoff=signoff,
+        )
+
+    draft = _call_writer(inp["prompt"])
     if not draft.get("ok"):
-        return {"parsed": parsed, "intent": intent, "errors": draft.get("errors", ["Draft failed."])}
+        fb = _collect_feedback(draft)
+        on_log(f"Draft failed, retrying with feedback: {fb or 'no detail'}")
+        draft = _call_writer(_augment_with_feedback(inp["prompt"], fb, inp.get("constraints", [])))
+        if not draft.get("ok"):
+            return {"parsed": parsed, "intent": intent, "errors": draft.get("errors", ["Draft failed."])}
 
     draft_subject = draft.get("subject", "")
-    draft_body = _fix_placeholders(draft.get("body", ""), sender_name)  # sanitize placeholders early
+    draft_body = _fix_placeholders(draft.get("body", ""), sender_name)
     on_log("Draft ready."); on_progress(40)
 
     # ---- Step 3: Tone Style
@@ -203,17 +234,62 @@ def run_pipeline(
     styled_text = _fix_placeholders(styled["styled_text"] if styled.get("ok") else draft_body, sender_name)
     on_progress(60)
 
-    # ---- Step 4: Review
+    # ---- Step 4: Review (with autorepair loop)
     on_status("🧪 Reviewing grammar, tone, coherence…"); on_log("Running review…")
     reviewer = ReviewValidatorAgent(model=SETTINGS.REVIEW_MODEL); reviewer.client = client
-    review = reviewer.review(
-        text=styled_text,
-        expected_tone=inp.get("expected_tone_for_review", "neutral"),
-        recipient=recipient_res.get("display") or recipient_res.get("email") or None,
-        constraints=inp.get("constraints", []),
-        context={"intent": intent.get("label"), "sender_name": sender_name},
-    )
+
+    def _call_review(text: str) -> Dict[str, Any]:
+        return reviewer.review(
+            text=text,
+            expected_tone=inp.get("expected_tone_for_review", "neutral"),
+            recipient=recipient_res.get("display") or recipient_res.get("email") or None,
+            constraints=inp.get("constraints", []),
+            context={"intent": intent.get("label"), "sender_name": sender_name},
+        )
+
+    review = _call_review(styled_text)
     revised = _fix_placeholders(review.get("revised_text") or styled_text, sender_name)
+
+    # --- NEW RETRY LOGIC: if review found issues, re-run the PREVIOUS step with feedback once
+    feedback = _collect_feedback(review)
+    if feedback:
+        on_status("🔁 Issues detected — restyling with validator feedback…")
+        on_log("Validator feedback: " + "; ".join(feedback))
+        styled_fb = stylist.style(
+            base_text=_augment_with_feedback(styled_text, feedback, inp.get("constraints", [])),
+            tone=inp["desired_tone"],
+            constraints=inp.get("constraints", []),
+        )
+        styled_text2 = _fix_placeholders(styled_fb["styled_text"] if styled_fb.get("ok") else styled_text, sender_name)
+        review2 = _call_review(styled_text2)
+        revised2 = _fix_placeholders(review2.get("revised_text") or styled_text2, sender_name)
+
+        # If still has issues, escalate one level back (re-draft) with feedback
+        feedback2 = _collect_feedback(review2)
+        if feedback2:
+            on_status("🔁 Still issues — regenerating draft with feedback…")
+            on_log("Escalating to re-draft with: " + "; ".join(feedback2))
+            draft_fb = _call_writer(_augment_with_feedback(inp["prompt"], feedback2, inp.get("constraints", [])))
+            if draft_fb.get("ok"):
+                draft_subject = draft_fb.get("subject", "") or draft_subject
+                draft_body_fb = _fix_placeholders(draft_fb.get("body", ""), sender_name)
+                styled_fb2 = stylist.style(
+                    base_text=_augment_with_feedback(draft_body_fb, feedback2, inp.get("constraints", [])),
+                    tone=inp["desired_tone"],
+                    constraints=inp.get("constraints", []),
+                )
+                styled_text = _fix_placeholders(styled_fb2["styled_text"] if styled_fb2.get("ok") else draft_body_fb, sender_name)
+                review = _call_review(styled_text)
+                revised = _fix_placeholders(review.get("revised_text") or styled_text, sender_name)
+            else:
+                # If re-draft also failed, keep the best revised so far
+                review = review2
+                revised = revised2
+        else:
+            # Restyle fixed it
+            review = review2
+            revised = revised2
+
     on_progress(80)
 
     # ---- Step 5: Personalize
@@ -231,7 +307,7 @@ def run_pipeline(
 
     # ---- Step 6: Route & Memory
     on_status("🧭 Logging & computing next recommended step…"); on_log("Routing & memory update…")
-    router = RoutingMemoryAgent()  # uses its own persistence/fallback
+    router = RoutingMemoryAgent()
     decision = router.log_and_route(
         text=final_text,
         subject=draft_subject,
