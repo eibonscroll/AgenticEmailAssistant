@@ -48,7 +48,7 @@ if "auth_ok" not in st.session_state:
 
 if not st.session_state.auth_ok:
     with st.form("login_form", clear_on_submit=True):
-        st.title("🔐 Access")
+        st.title("🔐 Email Assistant Access Password Required")
         pw = st.text_input("Enter password", type="password")
         ok = st.form_submit_button("Continue")
     if ok:
