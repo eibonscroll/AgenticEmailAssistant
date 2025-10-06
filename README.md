@@ -14,6 +14,70 @@ license: mit
 
 # Eamil Writing Assistant!
 
+# Business Use Case
+Professionals spend significant time composing emails, leading to lost productivity and
+inconsistent tone or quality. This assistant uses agentic AI to generate, personalize, and
+validate email drafts in seconds.
+The Business Opportunity
+● Productivity Boost: Reduce email drafting from 15–20 mins to under 2 mins
+● Context-Aware Writing: Tailor tone and intent to recipient and situation
+● Multi-Purpose: Supports outreach, follow-ups, internal updates, and more
+● Scalability: Enable consistent, on-brand communication at team/org level
+
+# Codebase Structure
+
+```
+email_assistant/
+├── src/
+│ ├── agents/
+│ │ ├── input_parser_agent.py
+│ │ ├── intent_detection_agent.py
+│ │ ├── tone_stylist_agent.py
+│ │ ├── draft_writer_agent.py
+│ │ ├── personalization_agent.py
+│ │ ├── review_agent.py
+│ │ └── router_agent.py
+│ ├── workflow/
+│ │ └── langgraph_flow.py
+│ ├── ui/
+│ │ └── streamlit_app.py
+│ ├── memory/
+│ │ └── user_profiles.json
+│ ├── integrations/
+│ │ ├── openai_client.py
+│ │ └── cohere_client.py
+├── data/
+│ └── tone_samples/
+│ │ └── tokens.json
+├── config/
+│ └── __init__.py
+│ └── settings.py
+├── .dockerignore
+├── .gitattributes
+├── Dockerfile
+├── README.md
+└── requirements.txt
+```
+
+# Agent Architecture
+
+Agent Name Function
+Input Parsing Agent Validates prompt, extracts intent, recipient, tone, constraints
+Intent Detection Agent Classifies intent: outreach, follow-up, apology, info, etc.
+Tone Stylist Agent Adjusts tone (formal, friendly, assertive, etc.) using tokenized
+prompts
+Draft Writer Agent Generates main body text with structure and clarity
+Personalization Agent Injects user profile data and prior messages
+Review & Validator
+Agent
+Checks grammar, tone alignment, and ensures contextual
+coherence
+Routing & Memory
+Agent
+Manages fallback flow, logs drafts, and stores profile memory
+
+# Agentic Work FLow!
+
 ```
                                         ┌───────────────────────────────────┐
                                         │           UI / App             │
