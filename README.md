@@ -28,6 +28,12 @@ The Business Opportunity
 
 ```
 email_assistant/
+├── config/
+│ └── __init__.py
+│ └── settings.py
+├── data/
+│ └── tone_samples/
+│   └── tokens.json
 ├── src/
 │ ├── agents/
 │ │ ├── input_parser_agent.py
@@ -37,21 +43,14 @@ email_assistant/
 │ │ ├── personalization_agent.py
 │ │ ├── review_agent.py
 │ │ └── router_agent.py
-│ ├── workflow/
-│ │ └── langgraph_flow.py
-│ ├── ui/
-│ │ └── streamlit_app.py
-│ ├── memory/
-│ │ └── user_profiles.json
-│ ├── integrations/
+│ └── integrations/
 │ │ ├── openai_client.py
 │ │ └── cohere_client.py
-├── data/
-│ └── tone_samples/
-│ │ └── tokens.json
-├── config/
-│ └── __init__.py
-│ └── settings.py
+│ ├── memory/
+│ │ └── user_profiles.json
+│ ├── workflow/
+│ │ └── langgraph_flow.py
+│ └── streamlit_app.py
 ├── .dockerignore
 ├── .gitattributes
 ├── Dockerfile
