@@ -12,7 +12,7 @@ short_description: Streamlit template space
 license: mit
 ---
 
-# Eamil Writing Assistant!
+# Email Writing Assistant!
 
 # Business Use Case
 Professionals spend significant time composing emails, leading to lost productivity and
