@@ -14,48 +14,49 @@ license: mit
 
 # Eamil Writing Assistant!
 
-                                      ┌───────────────────────────────┐
-                                      │           UI / App            │
-                                      │  streamlit_app → run_pipeline │
-                                      └──────────────┬────────────────┘
-                                                     │ inputs (PipelineInputs)
-                                                     v
-                         ┌────────────────────────────┴──────────────────────────┐
-                         │                _ensure_dirs()                         │
-                         │  (choose writable base: $PERSIST_DIR or /tmp/appdata) │
-                         │  ├── seeds tone_tokens.json (if missing)              │
-                         │  └── seeds user_profiles.json (if missing)            │
-                         └────────────────────────────┬──────────────────────────┘
-                                                     │
-                                                     v
-                                           ┌─────────┴─────────┐
-                                           │   get_client()    │
-                                           │ OpenAI API client │
-                                           └─────────┬─────────┘
-                                                     │(injected into agents)
-                                                     v
-┌─────────────────────────────────────────────────────────────────────────────────────────────┐
+```
+                                        ┌───────────────────────────────────┐
+                                        │           UI / App             │
+                                        │  streamlit_app → run_pipeline  │
+                                        └──────────────┬────────────────────┘
+                                                      │ inputs (PipelineInputs)
+                                                      v
+                           ┌────────────────────────────┴────────────────────────────────┐
+                           │                _ensure_dirs()                          │
+                           │  (choose writable base: $PERSIST_DIR or /tmp/appdata)  │
+                           │  ├── seeds tone_tokens.json (if missing)               │
+                           │  └── seeds user_profiles.json (if missing)             │
+                           └────────────────────────────┬────────────────────────────────┘
+                                                      │
+                                                      v
+                                             ┌─────────┴───────────┐
+                                             │   get_client()    │
+                                             │ OpenAI API client │
+                                             └─────────┬───────────┘
+                                                      │(injected into agents)
+                                                      v
+┌─────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                      MAIN FORWARD PATH                                      │
 │                                                                                             │
-│  ┌───────────────┐      parsed        ┌─────────────────┐      intent        ┌────────────┐ │
-│  │ InputParsing  │ ─────────────────▶ │ IntentDetection │ ─────────────────▶ │ Name/Meta  │ │
-│  │    Agent      │                    │     Agent       │                    │ Helpers    │ │
-│  │ (parse prompt)│                    │ (classify)      │                    │            │ │
-│  └──────┬────────┘                    └────────┬────────┘                    │ _resolve_  │ │
-│         │ parsed.fields (recipient, tone, constraints, …)                    │ recipient  │ │
-│         │                                                                      _resolve_  │ │
-│         v                                                                      sender     │ │
-│  ┌───────────────┐                                                           │ + signoff  │ │
-│  │ DraftWriter   │  ───────────────────────────────────────────────────────▶  └─────┬──────┘ │
-│  │    Agent      │   prompt + intent + tone + constraints + sender + signoff       │        │
+│  ┌───────────────┐      parsed        ┌─────────────────┐      intent         ┌──────────────┐  │
+│  │ InputParsing  │ ─────────────────▶ │ IntentDetection │ ─────────────────▶ │ Name/Meta   │  │
+│  │    Agent      │                    │     Agent       │                  │ Helpers     │  │
+│  │ (parse prompt)│                    │ (classify)      │                  │             │  │
+│  └──────┬────────┘                    └────────┬────────┘                     │ _resolve_   │  │
+│         │ parsed.fields (recipient, tone, constraints, …)                  │  recipient  │  │
+│         │                                                                  │ _resolve_   │  │
+│         v                                                                  │  sender     │  │
+│  ┌───────────────┐                                                          │ + signoff   │  │
+│  │ DraftWriter   │  ───────────────────────────────────────────────────────▶   └───────┬──────┘  │
+│  │    Agent      │   prompt + intent + tone + constraints + sender + signoff      │         │
 │  │ (subject/body)│                                                                │ draft   │
-│  └───┬───────────┘                                                                │         │
+│  └───┬───────────┘                                                                 │         │
 │      │ draft_subject, draft_body                                                  v         │
-│      v                                                                     ┌──────────────┐ │
-│  ┌───────────────┐   styled_text                                           │ ToneStylist  │ │
-│  │ Review-Driven │◀────────────────────────────────────────────────────────│    Agent     │ │
-│  │  Text Buffer  │                                                          │  (style)    │ │
-│  └───────────────┘                                                          └──────┬──────┘ │
+│      v                                                                     ┌───────────────┐  │
+│  ┌────────────────┐   styled_text                                            │ ToneStylist  │ │
+│  │ Review-Driven │◀─────────────────────────────────────────────────────────────│    Agent     │  │
+│  │  Text Buffer  │                                                         │  (style)      │ │
+│  └────────────────┘                                                          └─────────┬──────┘ │
 │                                                                                     │        │
 │                                                                                     v        │
 │                                                                              ┌──────────────┐│
@@ -71,12 +72,14 @@ license: mit
 │                                                                              └──────┬───────┘│
 │                                                                                     │final   │
 │                                                                                     v        │
-│                                                                              ┌──────────────┐│
-│                                                                              │  Router &    ││
-│                                                                              │   Memory     ││
-│                                                                              │    Agent     ││
-│                                                                              └──────────────┘│
-└─────────────────────────────────────────────────────────────────────────────────────────────┘
+│                                                                              ┌──────────────┐ │
+│                                                                              │  Router &   │ │
+│                                                                              │   Memory    │ │
+│                                                                              │    Agent    │ │
+│                                                                              └──────────────┘ │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘─────────
+
+```
 
 Artifacts at each stage
 -----------------------
