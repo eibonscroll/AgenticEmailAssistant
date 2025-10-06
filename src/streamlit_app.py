@@ -31,29 +31,6 @@ def _ensure_profile_file():
     except Exception as e:
         st.warning(f"Profile init warning: {e}")
 
-def load_profiles_default():
-    """Try persisted path → repo path → sample."""
-    candidates = [Path(SETTINGS.USER_PROFILES_PATH), Path(SETTINGS.DEFAULT_PROFILES_PATH)]
-    for p in candidates:
-        try:
-            if p.exists():
-                with open(p, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                st.caption(f"Loaded profiles from: `{p}`")
-                return data
-        except Exception as e:
-            st.warning(f"Could not load profiles from {p}: {e}")
-    # Safe sample fallback
-    return {
-        "default": {
-            "sender_name": "Mike Purvis",
-            "sender_role": "ML Engineer",
-            "sender_company": "Phoenix Labs",
-            "pref_greeting": "Hi",
-            "pref_signoff": "Best regards,"
-        }
-    }
-
 # Call once before UI
 _ensure_profile_file()
 
@@ -86,13 +63,50 @@ if not st.session_state.auth_ok:
 # Helpers
 # ---------------------------
 def load_profiles_default() -> Dict[str, Any]:
-    try:
-        if os.path.exists(SETTINGS.USER_PROFILES_PATH):
-            with open(SETTINGS.USER_PROFILES_PATH, "r", encoding="utf-8") as f:
-                return json.load(f)
-    except Exception:
-        pass
-    return {"default": {}}
+    """
+    Load profiles preferring the seeded persisted file, then the repo default,
+    and finally a built-in sample. Guarantees a non-empty `default` profile.
+    """
+    # Built-in fallback if nothing else is readable
+    fallback_default = {
+        "sender_name": "Mike Purvis",
+        "sender_role": "ML Engineer",
+        "sender_company": "Phoenix Labs",
+        "pref_greeting": "Hi",
+        "pref_signoff": "Best regards,"
+    }
+
+    candidates = [
+        Path(SETTINGS.USER_PROFILES_PATH),
+        Path(SETTINGS.DEFAULT_PROFILES_PATH),
+    ]
+
+    data: Dict[str, Any] = {}
+    for p in candidates:
+        try:
+            if p.exists():
+                with p.open("r", encoding="utf-8") as f:
+                    loaded = json.load(f) or {}
+                if isinstance(loaded, dict):
+                    data = loaded
+                    st.caption(f"Loaded profiles from: `{p}`")
+                    break
+        except Exception as e:
+            st.warning(f"Could not load profiles from {p}: {e}")
+
+    # Ensure structure and a usable default profile
+    if not isinstance(data, dict):
+        data = {}
+
+    default_prof = data.get("default")
+    if not isinstance(default_prof, dict) or not default_prof:
+        data["default"] = dict(fallback_default)
+    else:
+        # Backfill any missing fields with sensible defaults
+        for k, v in fallback_default.items():
+            data["default"].setdefault(k, v)
+
+    return data
 
 def init_logs():
     if "logs" not in st.session_state:
